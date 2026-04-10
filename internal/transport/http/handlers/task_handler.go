@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -27,17 +28,21 @@ func (h *TaskHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	periodicityInput := req.Periodicity.toUsecaseInput()
+
 	created, err := h.usecase.Create(r.Context(), taskusecase.CreateInput{
 		Title:       req.Title,
 		Description: req.Description,
 		Status:      req.Status,
+		Periodicity: periodicityInput,
 	})
 	if err != nil {
 		writeUsecaseError(w, err)
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, newTaskDTO(created))
+	recurring := h.getRecurringInfo(r.Context(), created)
+	writeJSON(w, http.StatusCreated, newTaskDTO(created, recurring))
 }
 
 func (h *TaskHandler) GetByID(w http.ResponseWriter, r *http.Request) {
@@ -53,7 +58,8 @@ func (h *TaskHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, newTaskDTO(task))
+	recurring := h.getRecurringInfo(r.Context(), task)
+	writeJSON(w, http.StatusOK, newTaskDTO(task, recurring))
 }
 
 func (h *TaskHandler) Update(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +75,11 @@ func (h *TaskHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Periodicity != nil {
+		writeError(w, http.StatusBadRequest, errors.New("periodicity can only be set on task creation"))
+		return
+	}
+
 	updated, err := h.usecase.Update(r.Context(), id, taskusecase.UpdateInput{
 		Title:       req.Title,
 		Description: req.Description,
@@ -79,7 +90,8 @@ func (h *TaskHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, newTaskDTO(updated))
+	recurring := h.getRecurringInfo(r.Context(), updated)
+	writeJSON(w, http.StatusOK, newTaskDTO(updated, recurring))
 }
 
 func (h *TaskHandler) Delete(w http.ResponseWriter, r *http.Request) {
@@ -106,10 +118,54 @@ func (h *TaskHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	response := make([]taskDTO, 0, len(tasks))
 	for i := range tasks {
-		response = append(response, newTaskDTO(&tasks[i]))
+		recurring := h.getRecurringInfo(r.Context(), &tasks[i])
+		response = append(response, newTaskDTO(&tasks[i], recurring))
 	}
 
 	writeJSON(w, http.StatusOK, response)
+}
+
+// DisableRecurring turns off future reactivation for a recurring task.
+func (h *TaskHandler) DisableRecurring(w http.ResponseWriter, r *http.Request) {
+	id, err := getIDFromRequest(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+
+	if err := h.usecase.DisableRecurring(r.Context(), id); err != nil {
+		writeUsecaseError(w, err)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// getRecurringInfo loads recurring metadata for task responses when the task has a template link.
+func (h *TaskHandler) getRecurringInfo(ctx context.Context, task *taskdomain.Task) *taskusecase.RecurringInfo {
+	if task.TemplateID == nil {
+		return nil
+	}
+
+	template, err := h.usecase.GetTemplate(ctx, *task.TemplateID)
+	if err != nil {
+		return nil
+	}
+
+	if template.Periodicity == nil {
+		return nil
+	}
+
+	nextRunAt := ""
+	if template.NextRunAt != nil {
+		nextRunAt = formatHumanTime(*template.NextRunAt)
+	}
+
+	return &taskusecase.RecurringInfo{
+		Type:      template.Periodicity.Type,
+		NextRunAt: nextRunAt,
+		IsActive:  template.IsActive,
+	}
 }
 
 func getIDFromRequest(r *http.Request) (int64, error) {

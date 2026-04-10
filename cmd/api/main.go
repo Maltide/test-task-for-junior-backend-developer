@@ -36,8 +36,13 @@ func main() {
 	defer pool.Close()
 
 	taskRepo := postgresrepo.New(pool)
-	taskUsecase := task.NewService(taskRepo)
+	periodicityRepo := postgresrepo.NewPeriodicityRepository(pool)
+	templateRepo := postgresrepo.NewTemplateRepository(pool)
+	taskUsecase := task.NewService(taskRepo, periodicityRepo, templateRepo)
 	taskHandler := httphandlers.NewTaskHandler(taskUsecase)
+
+	scheduler := task.NewScheduler(templateRepo, taskRepo, periodicityRepo, time.Minute)
+	scheduler.Start(ctx)
 	docsHandler := swaggerdocs.NewHandler()
 	router := transporthttp.NewRouter(taskHandler, docsHandler)
 

@@ -17,6 +17,7 @@ type Task struct {
 	Status      Status    `json:"status"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	TemplateID  *int64    `json:"template_id,omitempty"`
 }
 
 func (s Status) Valid() bool {

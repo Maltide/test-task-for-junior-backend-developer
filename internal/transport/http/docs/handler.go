@@ -62,7 +62,11 @@ var swaggerUIHTML = []byte(`<!doctype html>
         dom_id: '#swagger-ui',
         deepLinking: true,
         presets: [SwaggerUIBundle.presets.apis],
-        layout: 'BaseLayout'
+        layout: 'BaseLayout',
+        docExpansion: 'list',
+        defaultModelRendering: 'example',
+        defaultModelsExpandDepth: 2,
+        displayRequestDuration: true
       });
     };
   </script>

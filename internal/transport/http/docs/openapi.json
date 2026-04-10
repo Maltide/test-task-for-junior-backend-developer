@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Task Service API",
-    "version": "1.0.0",
-    "description": "CRUD API for tasks built with clean architecture."
+    "version": "1.1.0",
+    "description": "CRUD API for tasks with recurring task support.\n\nKey idea:\n- a recurring task stays as one record in tasks\n- after status changes to done, the service calculates next_run_at\n- the scheduler does not create duplicates and reactivates the same task back to new\n- recurring settings are configured on creation and can be disabled by a separate endpoint\n- human-facing time values are shown in YYYY-MM-DD HH:MM format"
   },
   "servers": [
     {
@@ -13,7 +13,7 @@
   "tags": [
     {
       "name": "Tasks",
-      "description": "Operations with tasks"
+      "description": "CRUD operations for regular and recurring tasks. Swagger examples are prepared so the recurring flow is visible directly in the UI."
     }
   ],
   "paths": {
@@ -21,6 +21,7 @@
       "get": {
         "tags": ["Tasks"],
         "summary": "List tasks",
+        "description": "Returns all tasks. For recurring tasks the response includes template_id and recurring metadata with next_run_at and is_active.",
         "responses": {
           "200": {
             "description": "Task list",
@@ -28,7 +29,38 @@
               "application/json": {
                 "schema": {
                   "type": "array",
-                  "items": { "$ref": "#/components/schemas/Task" }
+                  "items": {
+                    "$ref": "#/components/schemas/Task"
+                  }
+                },
+                "examples": {
+                  "mixedTasks": {
+                    "summary": "Regular and recurring tasks together",
+                    "value": [
+                      {
+                        "id": 7,
+                        "title": "Prepare release",
+                        "description": "Collect release notes and check migrations",
+                        "status": "in_progress",
+                        "created_at": "2026-04-10 09:00",
+                        "updated_at": "2026-04-10 09:20"
+                      },
+                      {
+                        "id": 10,
+                        "title": "Daily patient calls",
+                        "description": "Call patients after discharge",
+                        "status": "done",
+                        "created_at": "2026-04-10 09:30",
+                        "updated_at": "2026-04-10 14:30",
+                        "template_id": 3,
+                        "recurring": {
+                          "type": "daily",
+                          "next_run_at": "2026-04-11 14:30",
+                          "is_active": true
+                        }
+                      }
+                    ]
+                  }
                 }
               }
             }
@@ -38,11 +70,61 @@
       "post": {
         "tags": ["Tasks"],
         "summary": "Create task",
+        "description": "Creates either a regular task or a recurring task. If periodicity is provided, the service creates recurring settings and returns recurring metadata in the response.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/CreateTaskRequest" }
+              "schema": {
+                "$ref": "#/components/schemas/CreateTaskRequest"
+              },
+              "examples": {
+                "regularTask": {
+                  "summary": "Regular task",
+                  "value": {
+                    "title": "Prepare release",
+                    "description": "Collect release notes and check migrations",
+                    "status": "new"
+                  }
+                },
+                "dailyRecurring": {
+                  "summary": "Recurring task: daily",
+                  "value": {
+                    "title": "Daily patient calls",
+                    "description": "Call patients after discharge",
+                    "status": "new",
+                    "periodicity": {
+                      "type": "daily",
+                      "interval_days": 1,
+                      "start_date": "2026-04-10"
+                    }
+                  }
+                },
+                "monthlyRecurring": {
+                  "summary": "Recurring task: monthly",
+                  "value": {
+                    "title": "Monthly report",
+                    "description": "Prepare monthly report for the clinic",
+                    "status": "new",
+                    "periodicity": {
+                      "type": "monthly",
+                      "day_of_month": 10
+                    }
+                  }
+                },
+                "specificDatesRecurring": {
+                  "summary": "Recurring task: specific dates",
+                  "value": {
+                    "title": "Quarter report",
+                    "description": "Prepare quarter report",
+                    "status": "new",
+                    "periodicity": {
+                      "type": "specific_dates",
+                      "specific_dates": ["2026-06-30", "2026-09-30", "2026-12-31"]
+                    }
+                  }
+                }
+              }
             }
           }
         },
@@ -51,11 +133,34 @@
             "description": "Created task",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Task" }
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                },
+                "examples": {
+                  "createdRecurring": {
+                    "summary": "Created recurring task",
+                    "value": {
+                      "id": 10,
+                      "title": "Daily patient calls",
+                      "description": "Call patients after discharge",
+                      "status": "new",
+                      "created_at": "2026-04-10 09:30",
+                      "updated_at": "2026-04-10 09:30",
+                      "template_id": 3,
+                      "recurring": {
+                        "type": "daily",
+                        "next_run_at": "2026-04-10 09:30",
+                        "is_active": true
+                      }
+                    }
+                  }
+                }
               }
             }
           },
-          "400": { "$ref": "#/components/responses/BadRequest" }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
         }
       }
     },
@@ -63,12 +168,17 @@
       "get": {
         "tags": ["Tasks"],
         "summary": "Get task by ID",
+        "description": "Returns a single task. For recurring tasks the response shows the recurrence type, next_run_at, and active flag.",
         "parameters": [
           {
             "name": "id",
             "in": "path",
             "required": true,
-            "schema": { "type": "integer", "format": "int64", "minimum": 1 }
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
           }
         ],
         "responses": {
@@ -76,29 +186,69 @@
             "description": "Task",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Task" }
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                },
+                "examples": {
+                  "recurringTask": {
+                    "summary": "Recurring task after completion",
+                    "value": {
+                      "id": 10,
+                      "title": "Daily patient calls",
+                      "description": "Call patients after discharge",
+                      "status": "done",
+                      "created_at": "2026-04-10 09:30",
+                      "updated_at": "2026-04-10 14:30",
+                      "template_id": 3,
+                      "recurring": {
+                        "type": "daily",
+                        "next_run_at": "2026-04-11 14:30",
+                        "is_active": true
+                      }
+                    }
+                  }
+                }
               }
             }
           },
-          "404": { "$ref": "#/components/responses/NotFound" }
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
         }
       },
       "put": {
         "tags": ["Tasks"],
         "summary": "Update task",
+        "description": "Updates title, description, and status. Recurring settings are configured only on creation. If a recurring task is moved to done, the service calculates the next activation time instead of creating a duplicate task.",
         "parameters": [
           {
             "name": "id",
             "in": "path",
             "required": true,
-            "schema": { "type": "integer", "format": "int64", "minimum": 1 }
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
           }
         ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/UpdateTaskRequest" }
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTaskRequest"
+              },
+              "examples": {
+                "markDone": {
+                  "summary": "Complete a recurring task",
+                  "value": {
+                    "title": "Daily patient calls",
+                    "description": "Call patients after discharge",
+                    "status": "done"
+                  }
+                }
+              }
             }
           }
         },
@@ -107,28 +257,92 @@
             "description": "Updated task",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Task" }
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                },
+                "examples": {
+                  "doneRecurring": {
+                    "summary": "Recurring task after completion",
+                    "value": {
+                      "id": 10,
+                      "title": "Daily patient calls",
+                      "description": "Call patients after discharge",
+                      "status": "done",
+                      "created_at": "2026-04-10 09:30",
+                      "updated_at": "2026-04-10 14:30",
+                      "template_id": 3,
+                      "recurring": {
+                        "type": "daily",
+                        "next_run_at": "2026-04-11 14:30",
+                        "is_active": true
+                      }
+                    }
+                  }
+                }
               }
             }
           },
-          "400": { "$ref": "#/components/responses/BadRequest" },
-          "404": { "$ref": "#/components/responses/NotFound" }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
         }
       },
       "delete": {
         "tags": ["Tasks"],
         "summary": "Delete task",
+        "description": "Deletes the task. If the task is recurring, linked recurring settings are deleted as well.",
         "parameters": [
           {
             "name": "id",
             "in": "path",
             "required": true,
-            "schema": { "type": "integer", "format": "int64", "minimum": 1 }
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
           }
         ],
         "responses": {
-          "204": { "description": "Deleted" },
-          "404": { "$ref": "#/components/responses/NotFound" }
+          "204": {
+            "description": "Deleted"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{id}/recurring/disable": {
+      "post": {
+        "tags": ["Tasks"],
+        "summary": "Disable recurring task",
+        "description": "Disables future reactivation for a recurring task. The task remains in the system, but the scheduler will no longer return it to new.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Recurring behavior disabled"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
         }
       }
     }
@@ -139,7 +353,9 @@
         "description": "Bad request",
         "content": {
           "application/json": {
-            "schema": { "$ref": "#/components/schemas/Error" }
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
           }
         }
       },
@@ -147,7 +363,9 @@
         "description": "Resource not found",
         "content": {
           "application/json": {
-            "schema": { "$ref": "#/components/schemas/Error" }
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
           }
         }
       }
@@ -155,50 +373,123 @@
     "schemas": {
       "CreateTaskRequest": {
         "type": "object",
+        "description": "Request payload for task creation. If periodicity is omitted, a regular task is created.",
         "required": ["title"],
         "properties": {
           "title": {
             "type": "string",
-            "example": "Prepare release"
+            "example": "Daily patient calls"
           },
           "description": {
             "type": "string",
-            "example": "Collect release notes and check migrations"
+            "example": "Call patients after discharge"
           },
           "status": {
             "type": "string",
             "enum": ["new", "in_progress", "done"],
             "example": "new"
+          },
+          "periodicity": {
+            "$ref": "#/components/schemas/PeriodicityInput"
           }
         }
       },
       "UpdateTaskRequest": {
         "type": "object",
+        "description": "Request payload for task update. Recurring settings are intentionally excluded to keep updates predictable.",
         "required": ["title", "status"],
         "properties": {
           "title": {
             "type": "string",
-            "example": "Prepare release"
+            "example": "Daily patient calls"
           },
           "description": {
             "type": "string",
-            "example": "Collect release notes and check migrations"
+            "example": "Call patients after discharge"
           },
           "status": {
             "type": "string",
             "enum": ["new", "in_progress", "done"],
-            "example": "in_progress"
+            "example": "done"
+          }
+        }
+      },
+      "PeriodicityInput": {
+        "type": "object",
+        "description": "Recurring rule definition. Different fields are used depending on the selected type.",
+        "required": ["type"],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["daily", "monthly", "specific_dates", "even_days", "odd_days"],
+            "example": "daily"
+          },
+          "interval_days": {
+            "type": "integer",
+            "description": "Used for daily recurrence. Defines the interval in days.",
+            "minimum": 1,
+            "example": 1
+          },
+          "day_of_month": {
+            "type": "integer",
+            "description": "Used for monthly recurrence. Allowed values are 1 through 30.",
+            "minimum": 1,
+            "maximum": 30,
+            "example": 10
+          },
+          "specific_dates": {
+            "type": "array",
+            "description": "Used for fixed-date recurrence. Dates are normalized, deduplicated, and sorted.",
+            "items": {
+              "type": "string",
+              "format": "date"
+            },
+            "example": ["2026-06-30", "2026-09-30"]
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Optional first activation date in YYYY-MM-DD format.",
+            "format": "date",
+            "example": "2026-04-10"
+          }
+        }
+      },
+      "RecurringInfo": {
+        "type": "object",
+        "description": "Recurring metadata returned for tasks that are linked to a recurring template. Time values use YYYY-MM-DD HH:MM format.",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["daily", "monthly", "specific_dates", "even_days", "odd_days"],
+            "example": "daily"
+          },
+          "next_run_at": {
+            "type": "string",
+            "description": "Next activation time in YYYY-MM-DD HH:MM format.",
+            "example": "2026-04-11 14:30"
+          },
+          "is_active": {
+            "type": "boolean",
+            "example": true
           }
         }
       },
       "Task": {
         "type": "object",
+        "description": "Task response model. Recurring tasks include template_id and recurring fields. Time values use YYYY-MM-DD HH:MM format.",
         "properties": {
-          "id": { "type": "integer", "format": "int64", "example": 1 },
-          "title": { "type": "string", "example": "Prepare release" },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "example": 1
+          },
+          "title": {
+            "type": "string",
+            "example": "Daily patient calls"
+          },
           "description": {
             "type": "string",
-            "example": "Collect release notes and check migrations"
+            "example": "Call patients after discharge"
           },
           "status": {
             "type": "string",
@@ -207,20 +498,31 @@
           },
           "created_at": {
             "type": "string",
-            "format": "date-time",
-            "example": "2026-03-24T00:00:00Z"
+            "description": "Creation time in YYYY-MM-DD HH:MM format.",
+            "example": "2026-03-24 09:00"
           },
           "updated_at": {
             "type": "string",
-            "format": "date-time",
-            "example": "2026-03-24T00:00:00Z"
+            "description": "Last update time in YYYY-MM-DD HH:MM format.",
+            "example": "2026-03-24 09:15"
+          },
+          "template_id": {
+            "type": "integer",
+            "format": "int64",
+            "example": 10
+          },
+          "recurring": {
+            "$ref": "#/components/schemas/RecurringInfo"
           }
         }
       },
       "Error": {
         "type": "object",
         "properties": {
-          "error": { "type": "string", "example": "task not found" }
+          "error": {
+            "type": "string",
+            "example": "task not found"
+          }
         }
       }
     }
