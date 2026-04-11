@@ -182,8 +182,12 @@ func TestSchedulerReactivatesDueCompletedTask(t *testing.T) {
 	templateID := int64(10)
 
 	taskRepo := &fakeTaskRepository{
-		listFunc: func(context.Context) ([]taskdomain.Task, error) {
-			return []taskdomain.Task{{
+		getByTemplateIDFunc: func(_ context.Context, id int64) (*taskdomain.Task, error) {
+			if id != templateID {
+				t.Fatalf("unexpected template id: %d", id)
+			}
+
+			return &taskdomain.Task{
 				ID:          1,
 				Title:       "Daily patient calls",
 				Description: "Call discharged patients",
@@ -191,32 +195,33 @@ func TestSchedulerReactivatesDueCompletedTask(t *testing.T) {
 				CreatedAt:   fixedNow.Add(-48 * time.Hour),
 				UpdatedAt:   fixedNow.Add(-2 * time.Hour),
 				TemplateID:  &templateID,
-			}}, nil
+			}, nil
 		},
 		updateFunc: func(_ context.Context, task *taskdomain.Task) (*taskdomain.Task, error) {
 			return cloneTask(task), nil
 		},
 	}
 	templateRepo := &fakeTemplateRepository{
-		getByIDFunc: func(_ context.Context, id int64) (*taskdomain.TaskTemplate, error) {
-			if id != templateID {
-				t.Fatalf("unexpected template id: %d", id)
+		dueTemplatesFunc: func(_ context.Context, dueBefore time.Time) ([]taskdomain.TaskTemplate, error) {
+			if !dueBefore.Equal(fixedNow) {
+				t.Fatalf("unexpected dueBefore: %v", dueBefore)
 			}
-			return &taskdomain.TaskTemplate{
+
+			return []taskdomain.TaskTemplate{{
 				ID:          templateID,
 				Title:       "Daily patient calls",
 				Description: "Call discharged patients",
 				Status:      taskdomain.StatusDone,
 				NextRunAt:   timePtr(fixedNow.Add(-time.Minute)),
 				IsActive:    true,
-			}, nil
+			}}, nil
 		},
 		updateFunc: func(_ context.Context, template *taskdomain.TaskTemplate) (*taskdomain.TaskTemplate, error) {
 			return cloneTemplate(template), nil
 		},
 	}
 
-	scheduler := NewScheduler(templateRepo, taskRepo, &fakePeriodicityRepository{}, time.Minute)
+	scheduler := NewScheduler(templateRepo, taskRepo, time.Minute)
 	scheduler.now = func() time.Time { return fixedNow }
 
 	scheduler.processTasks(context.Background())
@@ -587,14 +592,15 @@ func TestDeleteRecurringTaskCleansTemplateAndPeriodicity(t *testing.T) {
 }
 
 type fakeTaskRepository struct {
-	created     *taskdomain.Task
-	updated     []*taskdomain.Task
-	deletedIDs  []int64
-	getByIDFunc func(ctx context.Context, id int64) (*taskdomain.Task, error)
-	createFunc  func(ctx context.Context, task *taskdomain.Task) (*taskdomain.Task, error)
-	updateFunc  func(ctx context.Context, task *taskdomain.Task) (*taskdomain.Task, error)
-	deleteFunc  func(ctx context.Context, id int64) error
-	listFunc    func(ctx context.Context) ([]taskdomain.Task, error)
+	created             *taskdomain.Task
+	updated             []*taskdomain.Task
+	deletedIDs          []int64
+	getByIDFunc         func(ctx context.Context, id int64) (*taskdomain.Task, error)
+	getByTemplateIDFunc func(ctx context.Context, templateID int64) (*taskdomain.Task, error)
+	createFunc          func(ctx context.Context, task *taskdomain.Task) (*taskdomain.Task, error)
+	updateFunc          func(ctx context.Context, task *taskdomain.Task) (*taskdomain.Task, error)
+	deleteFunc          func(ctx context.Context, id int64) error
+	listFunc            func(ctx context.Context) ([]taskdomain.Task, error)
 }
 
 // Create stores the last created task and returns a clone for stable test assertions.
@@ -610,6 +616,14 @@ func (f *fakeTaskRepository) Create(ctx context.Context, task *taskdomain.Task) 
 func (f *fakeTaskRepository) GetByID(ctx context.Context, id int64) (*taskdomain.Task, error) {
 	if f.getByIDFunc != nil {
 		return f.getByIDFunc(ctx, id)
+	}
+	return nil, taskdomain.ErrNotFound
+}
+
+// GetByTemplateID returns the configured task lookup result for the test repository.
+func (f *fakeTaskRepository) GetByTemplateID(ctx context.Context, templateID int64) (*taskdomain.Task, error) {
+	if f.getByTemplateIDFunc != nil {
+		return f.getByTemplateIDFunc(ctx, templateID)
 	}
 	return nil, taskdomain.ErrNotFound
 }
@@ -641,15 +655,16 @@ func (f *fakeTaskRepository) List(ctx context.Context) ([]taskdomain.Task, error
 }
 
 type fakeTemplateRepository struct {
-	created        *taskdomain.TaskTemplate
-	updated        []*taskdomain.TaskTemplate
-	deletedIDs     []int64
-	setActiveCalls []setActiveCall
-	createFunc     func(ctx context.Context, template *taskdomain.TaskTemplate) (*taskdomain.TaskTemplate, error)
-	getByIDFunc    func(ctx context.Context, id int64) (*taskdomain.TaskTemplate, error)
-	updateFunc     func(ctx context.Context, template *taskdomain.TaskTemplate) (*taskdomain.TaskTemplate, error)
-	setActive      func(ctx context.Context, id int64, isActive bool) error
-	deleteFunc     func(ctx context.Context, id int64) error
+	created          *taskdomain.TaskTemplate
+	updated          []*taskdomain.TaskTemplate
+	deletedIDs       []int64
+	setActiveCalls   []setActiveCall
+	createFunc       func(ctx context.Context, template *taskdomain.TaskTemplate) (*taskdomain.TaskTemplate, error)
+	getByIDFunc      func(ctx context.Context, id int64) (*taskdomain.TaskTemplate, error)
+	dueTemplatesFunc func(ctx context.Context, dueBefore time.Time) ([]taskdomain.TaskTemplate, error)
+	updateFunc       func(ctx context.Context, template *taskdomain.TaskTemplate) (*taskdomain.TaskTemplate, error)
+	setActive        func(ctx context.Context, id int64, isActive bool) error
+	deleteFunc       func(ctx context.Context, id int64) error
 }
 
 type setActiveCall struct {
@@ -674,6 +689,14 @@ func (f *fakeTemplateRepository) GetByID(ctx context.Context, id int64) (*taskdo
 	return nil, taskdomain.ErrNotFound
 }
 
+// GetDueTemplates returns the configured list of due recurring templates for the fake repository.
+func (f *fakeTemplateRepository) GetDueTemplates(ctx context.Context, dueBefore time.Time) ([]taskdomain.TaskTemplate, error) {
+	if f.dueTemplatesFunc != nil {
+		return f.dueTemplatesFunc(ctx, dueBefore)
+	}
+	return nil, nil
+}
+
 // Update records template updates and returns a clone for assertions.
 func (f *fakeTemplateRepository) Update(ctx context.Context, template *taskdomain.TaskTemplate) (*taskdomain.TaskTemplate, error) {
 	f.updated = append(f.updated, cloneTemplate(template))
@@ -690,11 +713,6 @@ func (f *fakeTemplateRepository) SetActive(ctx context.Context, id int64, isActi
 		return f.setActive(ctx, id, isActive)
 	}
 	return nil
-}
-
-// GetDueTemplates satisfies the template repository interface for tests that do not use due-template queries.
-func (f *fakeTemplateRepository) GetDueTemplates(context.Context) ([]taskdomain.TaskTemplate, error) {
-	return nil, nil
 }
 
 // Delete records deleted template identifiers in the fake repository.

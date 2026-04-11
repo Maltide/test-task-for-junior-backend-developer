@@ -9,26 +9,23 @@ import (
 )
 
 type Scheduler struct {
-	templateRepo    TemplateRepository
-	taskRepo        Repository
-	periodicityRepo PeriodicitySettingsRepository
-	interval        time.Duration
-	now             func() time.Time
+	templateRepo TemplateRepository
+	taskRepo     Repository
+	interval     time.Duration
+	now          func() time.Time
 }
 
 // NewScheduler builds a scheduler that reactivates completed recurring tasks on a fixed interval.
 func NewScheduler(
 	templateRepo TemplateRepository,
 	taskRepo Repository,
-	periodicityRepo PeriodicitySettingsRepository,
 	interval time.Duration,
 ) *Scheduler {
 	return &Scheduler{
-		templateRepo:    templateRepo,
-		taskRepo:        taskRepo,
-		periodicityRepo: periodicityRepo,
-		interval:        interval,
-		now:             func() time.Time { return time.Now().UTC() },
+		templateRepo: templateRepo,
+		taskRepo:     taskRepo,
+		interval:     interval,
+		now:          func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -51,27 +48,22 @@ func (s *Scheduler) Start(ctx context.Context) {
 
 // processTasks reactivates completed recurring tasks whose next scheduled run is due.
 func (s *Scheduler) processTasks(ctx context.Context) {
-	tasks, err := s.taskRepo.List(ctx)
+	now := s.now()
+	templates, err := s.templateRepo.GetDueTemplates(ctx, now)
 	if err != nil {
-		log.Printf("failed to list tasks for recurring reactivation: %v", err)
+		log.Printf("failed to list due recurring templates: %v", err)
 		return
 	}
 
-	now := s.now()
-
-	for i := range tasks {
-		task := &tasks[i]
-		if task.TemplateID == nil || task.Status != taskdomain.StatusDone {
-			continue
-		}
-
-		template, err := s.templateRepo.GetByID(ctx, *task.TemplateID)
+	for i := range templates {
+		template := &templates[i]
+		task, err := s.taskRepo.GetByTemplateID(ctx, template.ID)
 		if err != nil {
-			log.Printf("failed to get recurring settings for task %d: %v", task.ID, err)
+			log.Printf("failed to get task for recurring template %d: %v", template.ID, err)
 			continue
 		}
 
-		if !template.IsActive || template.NextRunAt == nil || template.NextRunAt.After(now) {
+		if task.Status != taskdomain.StatusDone {
 			continue
 		}
 

@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"time"
 
 	taskdomain "example.com/taskservice/internal/domain/task"
 )
@@ -9,6 +10,7 @@ import (
 type Repository interface {
 	Create(ctx context.Context, task *taskdomain.Task) (*taskdomain.Task, error)
 	GetByID(ctx context.Context, id int64) (*taskdomain.Task, error)
+	GetByTemplateID(ctx context.Context, templateID int64) (*taskdomain.Task, error)
 	Update(ctx context.Context, task *taskdomain.Task) (*taskdomain.Task, error)
 	Delete(ctx context.Context, id int64) error
 	List(ctx context.Context) ([]taskdomain.Task, error)
@@ -23,9 +25,9 @@ type PeriodicitySettingsRepository interface {
 type TemplateRepository interface {
 	Create(ctx context.Context, template *taskdomain.TaskTemplate) (*taskdomain.TaskTemplate, error)
 	GetByID(ctx context.Context, id int64) (*taskdomain.TaskTemplate, error)
+	GetDueTemplates(ctx context.Context, dueBefore time.Time) ([]taskdomain.TaskTemplate, error)
 	Update(ctx context.Context, template *taskdomain.TaskTemplate) (*taskdomain.TaskTemplate, error)
 	SetActive(ctx context.Context, id int64, isActive bool) error
-	GetDueTemplates(ctx context.Context) ([]taskdomain.TaskTemplate, error)
 	Delete(ctx context.Context, id int64) error
 }
 

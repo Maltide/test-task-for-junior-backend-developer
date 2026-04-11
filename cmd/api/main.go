@@ -41,7 +41,7 @@ func main() {
 	taskUsecase := task.NewService(taskRepo, periodicityRepo, templateRepo)
 	taskHandler := httphandlers.NewTaskHandler(taskUsecase)
 
-	scheduler := task.NewScheduler(templateRepo, taskRepo, periodicityRepo, time.Minute)
+	scheduler := task.NewScheduler(templateRepo, taskRepo, time.Minute)
 	scheduler.Start(ctx)
 	docsHandler := swaggerdocs.NewHandler()
 	router := transporthttp.NewRouter(taskHandler, docsHandler)
@@ -76,6 +76,7 @@ type config struct {
 	DatabaseDSN string
 }
 
+// В проде я бы перенес настройку конфига в отдельный пакет config.
 func loadConfig() config {
 	cfg := config{
 		HTTPAddr:    envOrDefault("HTTP_ADDR", ":8080"),

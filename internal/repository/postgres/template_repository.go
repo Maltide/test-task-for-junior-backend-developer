@@ -60,6 +60,41 @@ func (r *TemplateRepository) GetByID(ctx context.Context, id int64) (*taskdomain
 	return scanTemplate(row)
 }
 
+// GetDueTemplates loads active completed recurring templates whose next run is due.
+func (r *TemplateRepository) GetDueTemplates(ctx context.Context, dueBefore time.Time) ([]taskdomain.TaskTemplate, error) {
+	const query = `
+		SELECT id, title, description, status, periodicity_id, next_run_at, is_active, created_at, updated_at
+		FROM task_templates
+		WHERE is_active = true
+		  AND status = $1
+		  AND next_run_at IS NOT NULL
+		  AND next_run_at <= $2
+		ORDER BY next_run_at ASC
+	`
+
+	rows, err := r.pool.Query(ctx, query, taskdomain.StatusDone, dueBefore.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	templates := make([]taskdomain.TaskTemplate, 0)
+	for rows.Next() {
+		template, err := scanTemplate(rows)
+		if err != nil {
+			return nil, err
+		}
+
+		templates = append(templates, *template)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return templates, nil
+}
+
 // Update persists the latest template state and returns the updated record.
 func (r *TemplateRepository) Update(ctx context.Context, template *taskdomain.TaskTemplate) (*taskdomain.TaskTemplate, error) {
 	const query = `
@@ -104,33 +139,6 @@ func (r *TemplateRepository) SetActive(ctx context.Context, id int64, isActive b
 		return taskdomain.ErrNotFound
 	}
 	return nil
-}
-
-// GetDueTemplates returns active templates whose next execution time has arrived.
-func (r *TemplateRepository) GetDueTemplates(ctx context.Context) ([]taskdomain.TaskTemplate, error) {
-	const query = `
-		SELECT id, title, description, status, periodicity_id, next_run_at, is_active, created_at, updated_at
-		FROM task_templates
-		WHERE is_active = true AND next_run_at IS NOT NULL AND next_run_at <= NOW()
-		ORDER BY next_run_at ASC
-	`
-
-	rows, err := r.pool.Query(ctx, query)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var templates []taskdomain.TaskTemplate
-	for rows.Next() {
-		t, err := scanTemplate(rows)
-		if err != nil {
-			return nil, err
-		}
-		templates = append(templates, *t)
-	}
-
-	return templates, rows.Err()
 }
 
 // Delete removes a recurring task template by identifier.
